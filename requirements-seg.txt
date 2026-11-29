@@ -1,0 +1,14 @@
+# Ambiente de treino (Python 3.12). Separado do pyproject.toml porque o
+# torch-directml (GPU AMD no Windows) fixa versões antigas do torch.
+torch==2.4.1
+torchvision==0.19.1
+torch-directml==0.2.5.dev240914; sys_platform == "win32"
+segmentation-models-pytorch==0.6.0
+timm==1.0.31
+numpy==2.5.5
+pillow==13.0.0
+# Só para o notebook
+matplotlib
+ipykernel
+nbclient
+nbformat

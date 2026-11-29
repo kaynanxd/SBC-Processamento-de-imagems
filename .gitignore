@@ -6,3 +6,8 @@ Dataset/*
 .venv/
 __pycache__/
 *.py[cod]
+
+# Segmentação: ambiente, checkpoints, logs e predições
+.venv-seg/
+runs/
+.ipynb_checkpoints/
