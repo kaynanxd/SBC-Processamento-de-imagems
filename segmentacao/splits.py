@@ -21,7 +21,10 @@ from scripts.utils import DEFAULT_DATASET_DIR, listar_imagens
 SEED = 42
 FRACAO_VAL = 0.12
 # Limiares folgados de propósito: agrupar demais só custa algumas imagens de
-# treino, enquanto agrupar de menos causa vazamento. Conferidos visualmente.
+# treino, enquanto agrupar de menos causa vazamento. Em uma amostra vista à mão,
+# havia duplicatas reais até ~20 e falsos positivos a partir de ~15 (as faixas se
+# misturam), então parte das exclusões é só precaução. Recortes fortes e rotações
+# podem escapar.
 MAX_DHASH = 16
 MAX_DIF_MINIATURA = 22.0
 PASTA_SPLITS = Path(__file__).resolve().parent / "splits"
