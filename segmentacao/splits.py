@@ -1,8 +1,10 @@
-"""Gera splits reprodutíveis e sem vazamento, sem alterar o dataset.
+"""Gera splits reprodutíveis, sem duplicatas detectadas pelo método entre eles.
+
+Não altera o dataset.
 
 - test: todo o split oficial `validation` (não é usado no treino nem na seleção);
-- train/val: divisão do `train` oficial, estratificada e por grupo de duplicatas;
-- excluidas: imagens do `train` oficial que também aparecem no teste.
+- train/val: divisão do `train` oficial, estratificada e por grupo de duplicatas detectadas;
+- excluidas: imagens do `train` oficial agrupadas pelo método com alguma do teste.
 
 Uso: python -m segmentacao.splits
 """
@@ -77,7 +79,7 @@ def gerar_splits(dataset_dir: Path = DEFAULT_DATASET_DIR) -> dict[str, int]:
     chaves = [f"{p.parent.parent.name}/{p.stem}" for p in caminhos]
     pares = encontrar_duplicatas(caminhos)
 
-    # Union-find: duplicatas (inclusive transitivas) ficam no mesmo grupo.
+    # Union-find: duplicatas detectadas (inclusive transitivas) ficam no mesmo grupo.
     pai = list(range(len(chaves)))
 
     def raiz(i: int) -> int:

@@ -94,7 +94,10 @@ def main() -> None:
     if args.limite:
         chaves = chaves[: args.limite]
     exemplos = escolher_exemplos(chaves, args.exemplos, cfg["seed"])
-    destino = args.checkpoint.parent / f"inferencia_{args.split}_{info['tipo']}_ep{info['epoca_do_checkpoint']}"
+    nome_pasta = f"inferencia_{args.split}_{info['tipo']}_ep{info['epoca_do_checkpoint']}"
+    if args.limite:  # não sobrescreve o resultado do conjunto inteiro
+        nome_pasta += f"_limite{args.limite}"
+    destino = args.checkpoint.parent / nome_pasta
     destino.mkdir(exist_ok=True)
 
     original, entrada = np.zeros(3, dtype=np.int64), np.zeros(3, dtype=np.int64)
