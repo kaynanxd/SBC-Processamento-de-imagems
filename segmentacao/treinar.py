@@ -53,7 +53,26 @@ def salvar_atomico(estado: dict, destino: Path) -> None:
     """Grava em arquivo temporário e troca no fim; uma queda não corrompe o checkpoint."""
     tmp = destino.with_suffix(".tmp")
     torch.save(estado, tmp)
-    os.replace(tmp, destino)
+    # No Windows, a troca falha enquanto outro processo (ex.: inferência) lê o arquivo.
+    for tentativa in range(60):
+        try:
+            os.replace(tmp, destino)
+            return
+        except PermissionError:
+            if tentativa == 59:
+                raise
+            time.sleep(1)
+
+
+def salvar_csv(historico: list[dict], destino: Path) -> None:
+    """Recria o CSV do histórico do checkpoint, então retomar não duplica linhas."""
+    try:
+        with destino.open("w", newline="", encoding="utf-8") as f:
+            escritor = csv.DictWriter(f, fieldnames=list(historico[0]))
+            escritor.writeheader()
+            escritor.writerows(historico)
+    except PermissionError:  # ex.: aberto no Excel; a próxima época regrava tudo
+        print(f"Aviso: não foi possível gravar {destino}; o histórico está no last.pt", flush=True)
 
 
 def para_cpu(obj):
@@ -205,11 +224,7 @@ def main() -> None:
             },
             saida / "last.pt",
         )
-        # O CSV é recriado do histórico do checkpoint: retomar não duplica linhas.
-        with (saida / "metricas.csv").open("w", newline="", encoding="utf-8") as f:
-            escritor = csv.DictWriter(f, fieldnames=list(linha))
-            escritor.writeheader()
-            escritor.writerows(historico)
+        salvar_csv(historico, saida / "metricas.csv")
         print(
             f"época {epoca + 1}/{cfg['epocas']} train_loss={linha['train_loss']:.4f} val_loss={val_loss:.4f} "
             f"val_iou={val_iou:.4f} val_dice={val_dice:.4f} {linha['segundos']:.0f}s"
