@@ -96,6 +96,7 @@ def main() -> None:
     p.add_argument("--split", choices=("val", "test"), default="val", help="'test' só com o checkpoint final")
     p.add_argument("--espaco", choices=("rgb", "hsv"), help="opcional: dá erro se não for o do checkpoint")
     p.add_argument("--exemplos", type=int, default=8)
+    p.add_argument("--salvar-mascaras", action="store_true", help="salva todas as máscaras preditas em mascaras/")
     p.add_argument("--limite", type=int, default=0, help="avalia só as N primeiras imagens (0 = todas)")
     p.add_argument("--device", default="auto", choices=("auto", "cuda", "dml", "cpu"))
     args = p.parse_args()
@@ -115,6 +116,9 @@ def main() -> None:
         nome_pasta += f"_limite{args.limite}"
     destino = args.checkpoint.parent / nome_pasta
     destino.mkdir(exist_ok=True)
+    pasta_mascaras = destino / "mascaras"
+    if args.salvar_mascaras:
+        pasta_mascaras.mkdir(exist_ok=True)
 
     pix_original, pix_entrada = np.zeros(3, dtype=np.int64), np.zeros(3, dtype=np.int64)
     for chave in chaves:
@@ -125,11 +129,15 @@ def main() -> None:
             raise RuntimeError(f"{chave}: predição {pred.shape}, gabarito {real.shape}")
         pix_original += contar(torch.from_numpy(pred), torch.from_numpy(real))
         pix_entrada += contar(logits[0] > 0, mascara_para_tensor(mascara, cfg["tamanho"]) > 0.5)
+        if args.salvar_mascaras or chave in exemplos:
+            mascara_img = Image.fromarray(pred.astype(np.uint8) * 255)
+        if args.salvar_mascaras:
+            mascara_img.save(pasta_mascaras / f"{chave.split('/')[1]}.png")
         if chave in exemplos:
             nome = chave.replace("/", "_")
             foto = carregar_par(chave, "rgb")[0].imagem  # o overlay sempre usa a foto original
             montar_overlay(foto, real, pred).save(destino / f"{nome}_overlay.png")
-            Image.fromarray(pred.astype(np.uint8) * 255).save(destino / f"{nome}_pred.png")
+            mascara_img.save(destino / f"{nome}_pred.png")
 
     iou_orig, dice_orig = iou_dice(*pix_original.tolist())
     iou_ent, dice_ent = iou_dice(*pix_entrada.tolist())
@@ -145,6 +153,8 @@ def main() -> None:
     (destino / "metricas.json").write_text(texto, encoding="utf-8")
     print(texto)
     print(f"As {len(chaves)} predições têm o tamanho da imagem original. Overlays: {destino}")
+    if args.salvar_mascaras:
+        print(f"Todas as máscaras foram salvas em: {pasta_mascaras}")
 
 
 if __name__ == "__main__":
