@@ -1,7 +1,7 @@
 """Treina o modelo de segmentação de verduras verdes.
 
-Novo treino:  python -m segmentacao.treinar --saida runs/unet_r34
-Retomar:      python -m segmentacao.treinar --retomar runs/unet_r34/last.pt
+Novo treino:  python -m segmentacao.treinar --saida runs/pasta_nova --espaco hsv --balancear
+Retomar:      python -m segmentacao.treinar --retomar runs/pasta_nova/last.pt
 Teste rápido: python -m segmentacao.treinar --saida runs/smoke --limite 32 --epocas 2
 
 O conjunto de teste nunca é lido aqui: best.pt é escolhido pelo IoU de validação.
@@ -22,8 +22,23 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from segmentacao.dados import AmostradorPorEpoca, VerdurasDataset
-from segmentacao.modelo import contar, criar_modelo, escolher_dispositivo, iou_dice, loss_bce_dice
+from segmentacao.dados import (
+    AmostradorBalanceado,
+    AmostradorPorEpoca,
+    VerdurasDataset,
+    calcular_normalizacao,
+    completar_config,
+    preparo_da_config,
+    separar_grupos,
+)
+from segmentacao.modelo import (
+    contar,
+    criar_modelo,
+    escolher_dispositivo,
+    iou_dice,
+    loss_bce_dice,
+    nome_do_dispositivo,
+)
 from segmentacao.splits import ler_split
 
 
@@ -32,6 +47,8 @@ def ler_argumentos() -> argparse.Namespace:
     destino = p.add_mutually_exclusive_group(required=True)
     destino.add_argument("--saida", type=Path, help="pasta nova para o treino")
     destino.add_argument("--retomar", type=Path, help="caminho do last.pt (usa a configuração salva nele)")
+    p.add_argument("--espaco", choices=("rgb", "hsv"), help="entrada do modelo (padrão: rgb)")
+    p.add_argument("--balancear", action="store_true", help="metade de cada lote com verdura e metade sem")
     p.add_argument("--epocas", type=int, default=20)
     p.add_argument("--lote", type=int, default=8)
     p.add_argument("--tamanho", type=int, default=384)
@@ -113,13 +130,16 @@ def main() -> None:
     estado = None
     if args.retomar:
         estado = torch.load(args.retomar, map_location="cpu", weights_only=True)
-        cfg, saida = estado["config"], args.retomar.parent
+        cfg, saida = completar_config(estado["config"]), args.retomar.parent
+        if args.espaco not in (None, cfg["espaco"]) or (args.balancear and not cfg["balanceado"]):
+            sys.exit(f"O treino salvo usa espaco={cfg['espaco']} e balanceado={cfg['balanceado']}; isso não muda.")
     else:
         saida = args.saida
         if (saida / "last.pt").exists():
             sys.exit(f"{saida} já tem um treino. Use --retomar {saida / 'last.pt'} ou outra pasta.")
         saida.mkdir(parents=True, exist_ok=True)
         cfg = {k: getattr(args, k) for k in ("epocas", "lote", "tamanho", "lr", "weight_decay", "seed", "limite")}
+        cfg.update(espaco=args.espaco or "rgb", balanceado=args.balancear)
 
     chaves_train, chaves_val = ler_split("train"), ler_split("val")
     if cfg["limite"]:
@@ -132,8 +152,13 @@ def main() -> None:
     elif cfg["splits_sha1"] != assinatura:
         sys.exit("Os splits mudaram desde o checkpoint; retomar misturaria treino e validação.")
 
-    torch.manual_seed(cfg["seed"])
     device = escolher_dispositivo(args.device)
+    if cfg["espaco"] == "hsv" and estado is None:
+        # Só as imagens de treino, e todas elas, mesmo com --limite.
+        print("Calculando a média e o desvio do HSV no treino...", flush=True)
+        cfg["media"], cfg["desvio"] = calcular_normalizacao(ler_split("train"), "hsv", cfg["tamanho"])
+    cfg = completar_config(cfg)
+    torch.manual_seed(cfg["seed"])
     modelo = criar_modelo(pre_treinado=estado is None)
     if estado:
         modelo.load_state_dict(estado["modelo"])
@@ -146,9 +171,15 @@ def main() -> None:
         historico, melhor_iou, inicio = estado["historico"], estado["melhor_iou"], estado["epoca"]
         torch.set_rng_state(estado["rng_torch"])
 
-    ds_train = VerdurasDataset(chaves_train, cfg["tamanho"], cfg["seed"], treino=True)
-    ds_val = VerdurasDataset(chaves_val, cfg["tamanho"], cfg["seed"], treino=False)
-    amostrador = AmostradorPorEpoca(len(ds_train), cfg["seed"], embaralhar=True)
+    preparo = preparo_da_config(cfg)
+    ds_train = VerdurasDataset(chaves_train, cfg["tamanho"], cfg["seed"], treino=True, preparo=preparo)
+    ds_val = VerdurasDataset(chaves_val, cfg["tamanho"], cfg["seed"], treino=False, preparo=preparo)
+    if cfg["balanceado"]:
+        com, sem = separar_grupos(chaves_train)
+        print(f"lotes balanceados: {len(com)} imagens com verdura e {len(sem)} sem", flush=True)
+        amostrador = AmostradorBalanceado(com, sem, cfg["lote"], cfg["seed"])
+    else:
+        amostrador = AmostradorPorEpoca(len(ds_train), cfg["seed"], embaralhar=True)
     opcoes = dict(batch_size=cfg["lote"], num_workers=args.workers, persistent_workers=args.workers > 0)
     loader_train = DataLoader(ds_train, sampler=amostrador, drop_last=True, **opcoes)
     loader_val = DataLoader(ds_val, sampler=AmostradorPorEpoca(len(ds_val), cfg["seed"], False), **opcoes)
@@ -158,7 +189,11 @@ def main() -> None:
     passos = len(loader_train)
     total, aquecimento = cfg["epocas"] * passos, max(1, passos // 2)
     (saida / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    print(f"pid={os.getpid()} device={device} torch={torch.__version__} saida={saida}", flush=True)
+    print(
+        f"pid={os.getpid()} device={device} ({nome_do_dispositivo(device)}) "
+        f"torch={torch.__version__} saida={saida}",
+        flush=True,
+    )
     print(f"config={json.dumps(cfg)}", flush=True)
     print(
         f"treino={len(ds_train)} val={len(ds_val)} passos/época={passos} "
@@ -174,11 +209,17 @@ def main() -> None:
         t_dados = time.time()
         for i, (x, y) in enumerate(loader_train):
             espera += time.time() - t_dados
+            x, y = x.to(device), y.to(device)
+            if epoca == inicio and i == 0:
+                tipos = {t.device.type for t in (*modelo.parameters(), *modelo.buffers(), x, y)}
+                if tipos != {device.type}:
+                    sys.exit(f"Esperava tudo em {device.type}, mas há tensores em {tipos}.")
+                print(f"parâmetros, buffers e primeiro lote em {x.device}", flush=True)
             lr = lr_no_passo(epoca * passos + i, total, aquecimento, cfg["lr"])
             for grupo in otimizador.param_groups:
                 grupo["lr"] = lr
             otimizador.zero_grad()
-            loss = loss_bce_dice(modelo(x.to(device)), y.to(device))
+            loss = loss_bce_dice(modelo(x), y)
             valor = loss.item()
             if not math.isfinite(valor):
                 sys.exit(f"Loss não finita na época {epoca + 1}, passo {i + 1}. Último checkpoint preservado.")

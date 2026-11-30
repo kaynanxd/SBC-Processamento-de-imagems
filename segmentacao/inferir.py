@@ -13,7 +13,14 @@ from PIL import Image
 import torch
 import torch.nn.functional as F
 
-from segmentacao.dados import carregar_par, imagem_para_tensor, mascara_para_tensor
+from segmentacao.dados import (
+    Entrada,
+    carregar_par,
+    completar_config,
+    imagem_para_tensor,
+    mascara_para_tensor,
+    preparo_da_config,
+)
 from segmentacao.modelo import contar, criar_modelo, escolher_dispositivo, iou_dice
 from segmentacao.splits import ler_split
 
@@ -25,7 +32,7 @@ def carregar_modelo(checkpoint: Path, device):
     modelo.load_state_dict(ck["modelo"])
     modelo.to(device).eval()
 
-    cfg = ck["config"]
+    cfg = completar_config(ck["config"])
     # best.pt pode ser de uma época anterior; quem diz se o treino acabou é o last.pt.
     ultimo = checkpoint.parent / "last.pt"
     feitas = ck["epoca"]
@@ -35,6 +42,8 @@ def carregar_modelo(checkpoint: Path, device):
     info = {
         "checkpoint": str(checkpoint),
         "tipo": tipo,
+        "espaco": cfg["espaco"],
+        "balanceado": cfg["balanceado"],
         "epoca_do_checkpoint": ck["epoca"],
         "epocas_concluidas": feitas,
         "epocas_planejadas": cfg["epocas"],
@@ -43,23 +52,27 @@ def carregar_modelo(checkpoint: Path, device):
 
 
 @torch.no_grad()
-def prever(modelo, imagem: Image.Image, tamanho: int, device) -> tuple[np.ndarray, torch.Tensor]:
-    """Retorna a máscara booleana (H, W) no tamanho original e os logits na entrada do modelo."""
-    logits = modelo(imagem_para_tensor(imagem, tamanho)[None].to(device)).cpu()
-    larg, alt = imagem.size
+def prever(modelo, entrada: Entrada, cfg: dict, device) -> tuple[np.ndarray, torch.Tensor]:
+    """Retorna a máscara booleana (H, W) no tamanho original e os logits na entrada do modelo.
+
+    Dá erro se a entrada (RGB ou HSV) não for a da config do checkpoint.
+    """
+    x = imagem_para_tensor(entrada, cfg["tamanho"], preparo_da_config(cfg))
+    logits = modelo(x[None].to(device)).cpu()
+    larg, alt = entrada.imagem.size
     ampliado = F.interpolate(logits, size=(alt, larg), mode="bilinear", align_corners=False)
     return (ampliado[0, 0] > 0).numpy(), logits
 
 
-def montar_overlay(imagem: Image.Image, real: np.ndarray, pred: np.ndarray, altura: int = 320) -> Image.Image:
-    """Painel lado a lado: imagem | gabarito (verde) | predição (vermelho)."""
-    base = np.asarray(imagem, dtype=np.float32)
-    paineis = [imagem]
+def montar_overlay(foto: Image.Image, real: np.ndarray, pred: np.ndarray, altura: int = 320) -> Image.Image:
+    """Painel lado a lado: foto RGB | gabarito (verde) | predição (vermelho)."""
+    base = np.asarray(foto, dtype=np.float32)
+    paineis = [foto]
     for mascara, cor in ((real, (0, 255, 0)), (pred, (255, 0, 0))):
         painel = base.copy()
         painel[mascara] = 0.5 * painel[mascara] + 0.5 * np.array(cor, dtype=np.float32)
         paineis.append(Image.fromarray(painel.astype(np.uint8)))
-    largura = max(1, round(imagem.width * altura / imagem.height))
+    largura = max(1, round(foto.width * altura / foto.height))
     saida = Image.new("RGB", (3 * largura + 20, altura), "white")
     for k, painel in enumerate(paineis):
         saida.paste(painel.resize((largura, altura), Image.BILINEAR), (k * (largura + 10), 0))
@@ -81,6 +94,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Verificação da inferência")
     p.add_argument("--checkpoint", type=Path, required=True)
     p.add_argument("--split", choices=("val", "test"), default="val", help="'test' só com o checkpoint final")
+    p.add_argument("--espaco", choices=("rgb", "hsv"), help="opcional: dá erro se não for o do checkpoint")
     p.add_argument("--exemplos", type=int, default=8)
     p.add_argument("--limite", type=int, default=0, help="avalia só as N primeiras imagens (0 = todas)")
     p.add_argument("--device", default="auto", choices=("auto", "cuda", "dml", "cpu"))
@@ -88,6 +102,8 @@ def main() -> None:
 
     device = escolher_dispositivo(args.device)
     modelo, cfg, info = carregar_modelo(args.checkpoint, device)
+    if args.espaco not in (None, cfg["espaco"]):
+        p.error(f"o checkpoint foi treinado com {cfg['espaco']}, não com {args.espaco}.")
     if args.split == "test" and info["tipo"] != "final":
         p.error(f"o checkpoint é '{info['tipo']}'; o teste fica reservado para o final. Use --split val.")
     chaves = ler_split(args.split)
@@ -100,22 +116,23 @@ def main() -> None:
     destino = args.checkpoint.parent / nome_pasta
     destino.mkdir(exist_ok=True)
 
-    original, entrada = np.zeros(3, dtype=np.int64), np.zeros(3, dtype=np.int64)
+    pix_original, pix_entrada = np.zeros(3, dtype=np.int64), np.zeros(3, dtype=np.int64)
     for chave in chaves:
-        imagem, mascara = carregar_par(chave)
+        entrada, mascara = carregar_par(chave, cfg["espaco"])
         real = np.asarray(mascara) > 127
-        pred, logits = prever(modelo, imagem, cfg["tamanho"], device)
-        if pred.shape != (imagem.height, imagem.width) or pred.shape != real.shape:
+        pred, logits = prever(modelo, entrada, cfg, device)
+        if pred.shape != (entrada.imagem.height, entrada.imagem.width) or pred.shape != real.shape:
             raise RuntimeError(f"{chave}: predição {pred.shape}, gabarito {real.shape}")
-        original += contar(torch.from_numpy(pred), torch.from_numpy(real))
-        entrada += contar(logits[0] > 0, mascara_para_tensor(mascara, cfg["tamanho"]) > 0.5)
+        pix_original += contar(torch.from_numpy(pred), torch.from_numpy(real))
+        pix_entrada += contar(logits[0] > 0, mascara_para_tensor(mascara, cfg["tamanho"]) > 0.5)
         if chave in exemplos:
             nome = chave.replace("/", "_")
-            montar_overlay(imagem, real, pred).save(destino / f"{nome}_overlay.png")
+            foto = carregar_par(chave, "rgb")[0].imagem  # o overlay sempre usa a foto original
+            montar_overlay(foto, real, pred).save(destino / f"{nome}_overlay.png")
             Image.fromarray(pred.astype(np.uint8) * 255).save(destino / f"{nome}_pred.png")
 
-    iou_orig, dice_orig = iou_dice(*original.tolist())
-    iou_ent, dice_ent = iou_dice(*entrada.tolist())
+    iou_orig, dice_orig = iou_dice(*pix_original.tolist())
+    iou_ent, dice_ent = iou_dice(*pix_entrada.tolist())
     resultado = {
         **info,
         "split": args.split,

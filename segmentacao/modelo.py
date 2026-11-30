@@ -49,3 +49,14 @@ def escolher_dispositivo(nome: str = "auto"):
     if nome in ("auto", "cpu"):
         return torch.device("cpu")
     raise RuntimeError(f"Dispositivo '{nome}' indisponível")
+
+
+def nome_do_dispositivo(device: torch.device) -> str:
+    """Nome da placa informado pelo CUDA ou pelo DirectML, ou 'CPU'."""
+    if device.type == "cuda":
+        return torch.cuda.get_device_name(device)
+    if device.type == "privateuseone":  # DirectML
+        import torch_directml
+
+        return torch_directml.device_name(device.index).rstrip("\x00")
+    return "CPU"
