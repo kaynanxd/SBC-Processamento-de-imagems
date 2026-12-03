@@ -67,6 +67,29 @@ def graficos(df: pd.DataFrame, saida: Path) -> None:
     plt.close(fig)
 
 
+def grafico_metricas(tabela: pd.DataFrame, saida: Path) -> None:
+    """IoU, Dice e MAE lado a lado, com uma barra por modelo (ex.: rgb e hsv)."""
+    metricas = ["IoU", "Dice", "MAE (p.p.)"]
+    modelos = list(tabela.index)
+
+    fig, eixos = plt.subplots(1, len(metricas), figsize=(11, 4))
+    for ax, metrica in zip(eixos, metricas):
+        valores = tabela[metrica]
+        barras = ax.bar(modelos, valores.values, color=plt.cm.tab10.colors[: len(modelos)])
+        ax.bar_label(barras, fmt="%.3f", padding=2)
+        ax.set_title(metrica)
+        if metrica == "MAE (p.p.)":
+            ax.set_ylim(0, valores.max() * 1.2)
+            ax.set_ylabel("p.p. (menor é melhor)")
+        else:
+            ax.set_ylim(0, 1)
+            ax.set_ylabel("maior é melhor")
+    fig.suptitle("Comparação de métricas por modelo")
+    fig.tight_layout()
+    fig.savefig(saida / "comparacao_metricas.png", dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Tabelas e gráficos da estimativa de proporção")
     p.add_argument("--csv", nargs="+", required=True, help="pares nome=caminho/proporcoes.csv")
@@ -78,6 +101,7 @@ def main() -> None:
     tabela = tabela_metricas(df)
     tabela.to_csv(args.saida / "tabela_metricas.csv", float_format="%.4f")
     graficos(df, args.saida)
+    grafico_metricas(tabela, args.saida)
     print(tabela.round(3).to_string())
     print(f"Arquivos salvos em: {args.saida}")
 
