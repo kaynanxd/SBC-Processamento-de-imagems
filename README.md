@@ -54,22 +54,6 @@ Dataset/
 └── validation/                      # 2.135 exemplos (mesma estrutura acima)
 ```
 
----
-
-## Dicas importantes para quem vai treinar e analisar
-
-### Para o treino do modelo
-- **Entradas:** use `Dataset/<split>/images/<id>.jpg` (RGB) ou `Dataset/<split>/hsv/<id>.jpg` (HSV) inclusive seria interessante treinar nos dois e comparar os resultados.
-- **Máscaras (`masks_binarias_verduras/`):**
-  - Os pixels estão salvos como **`0`** (resto) e **`255`** (verdura verde) para facilitar a visualização no computador e comparacao.
-- **Desbalanceamento:** apenas **~6,14%** dos pixels do treino são verduras verdes (`2.526` de `4.983` imagens têm verduras). Use `imagens_com_verduras.txt` para filtrar/balancear os *batches* e prefira uma *loss* combinada .
-
-### Para o cálculo de área e visualização
-- O gabarito de referência para comparar com as máscaras preditas pelo modelo está em `Dataset/validation/masks_binarias_verduras/`.
-- Todas as estatísticas descritivas já calculadas do dataset (para usar nas tabelas do artigo) ficam em `Dataset/verduras_resumo.json`.
-
----
-
 ## Organização do código
 
 - `main.py`: menu principal interativo que executa todo o pipeline de preparação.
