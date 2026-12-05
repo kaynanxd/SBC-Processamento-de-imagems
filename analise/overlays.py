@@ -8,6 +8,19 @@ from segmentacao.dados import carregar_par
 from segmentacao.inferir import carregar_modelo, montar_overlay, prever
 from segmentacao.modelo import escolher_dispositivo
 
+
+def escolher_casos(df: pd.DataFrame, n: int) -> dict:
+    return {
+        "pior": df.nlargest(n, "erro_abs").chave.tolist(),
+        "melhor": df[df.prop_ref > 0].nsmallest(n, "erro_abs").chave.tolist(),
+    }
+
+
+def salvar_overlay(destino: Path, rotulo: str, k: int, chave: str, real, pred) -> None:
+    foto = carregar_par(chave, "rgb")[0].imagem
+    montar_overlay(foto, real, pred).save(destino / f"{rotulo}{k}_{chave.replace('/', '_')}.png")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Overlays dos melhores e piores casos")
     p.add_argument("--checkpoint", type=Path, required=True)
@@ -16,11 +29,7 @@ def main() -> None:
     p.add_argument("--device", default="auto", choices=("auto", "cuda", "dml", "cpu"))
     args = p.parse_args()
 
-    df = pd.read_csv(args.csv)
-    casos = {
-        "pior": df.nlargest(args.n, "erro_abs").chave.tolist(),
-        "melhor": df[df.prop_ref > 0].nsmallest(args.n, "erro_abs").chave.tolist(),
-    }
+    casos = escolher_casos(pd.read_csv(args.csv), args.n)
 
     device = escolher_dispositivo(args.device)
     modelo, cfg, _ = carregar_modelo(args.checkpoint, device)
@@ -32,9 +41,9 @@ def main() -> None:
             entrada, mascara = carregar_par(chave, cfg["espaco"])
             real = np.asarray(mascara) > 127
             pred, _ = prever(modelo, entrada, cfg, device)
-            foto = carregar_par(chave, "rgb")[0].imagem 
-            montar_overlay(foto, real, pred).save(destino / f"{rotulo}{k}_{chave.replace('/', '_')}.png")
+            salvar_overlay(destino, rotulo, k, chave, real, pred)
     print(f"Overlays salvos em: {destino}")
+
 
 if __name__ == "__main__":
     main()

@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 
 
@@ -20,6 +21,7 @@ def tabela_metricas(df: pd.DataFrame) -> pd.DataFrame:
     for nome, g in df.groupby("modelo"):
         com, sem = g[g.prop_ref > 0], g[g.prop_ref == 0]
         tp, fp, fn = int(g.tp.sum()), int(g.fp.sum()), int(g.fn.sum())
+        r = np.corrcoef(g.prop_ref, g.prop_pred)[0, 1]
         linhas[nome] = {
             "imagens": len(g),
             "MAE (p.p.)": 100 * g.erro_abs.mean(),
@@ -30,6 +32,11 @@ def tabela_metricas(df: pd.DataFrame) -> pd.DataFrame:
             "MAE só s/ verdura (p.p.)": 100 * sem.erro_abs.mean(),
             "IoU": tp / max(1, tp + fp + fn),
             "Dice": 2 * tp / max(1, 2 * tp + fp + fn),
+            "precisão": tp / max(1, tp + fp),
+            "revocação": tp / max(1, tp + fn),
+            "correlação (r)": r,
+            "R²": r ** 2,
+            "tempo (ms/img)": g.tempo_ms.mean() if "tempo_ms" in g else np.nan,
         }
     return pd.DataFrame(linhas).T
 
@@ -68,7 +75,7 @@ def graficos(df: pd.DataFrame, saida: Path) -> None:
 
 
 def grafico_metricas(tabela: pd.DataFrame, saida: Path) -> None:
-    """IoU, Dice e MAE lado a lado, com uma barra por modelo (ex.: rgb e hsv)."""
+    """IoU, Dice e MAE lado a lado, com uma barra por modelo (ex.: rgb, hsv e hsv_classico)."""
     metricas = ["IoU", "Dice", "MAE (p.p.)"]
     modelos = list(tabela.index)
 

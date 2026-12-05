@@ -1,6 +1,7 @@
 # pesquisar sobre a biblioteca argparse
 import argparse
 import csv
+import time
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,30 @@ from segmentacao.inferir import carregar_modelo, prever
 from segmentacao.modelo import escolher_dispositivo, iou_dice
 from segmentacao.splits import ler_split
 
-COLUNAS = ["chave", "prop_ref", "prop_pred", "erro", "erro_abs", "tp", "fp", "fn"]
+COLUNAS = ["chave", "prop_ref", "prop_pred", "erro", "erro_abs", "tp", "fp", "fn", "tempo_ms"]
+
+
+def linha_metricas(chave, real, pred, tempo_ms=float("nan")) -> dict:
+    prop_ref, prop_pred = float(real.mean()), float(pred.mean())
+    return {
+        "chave": chave,
+        "prop_ref": prop_ref,
+        "prop_pred": prop_pred,
+        "erro": prop_pred - prop_ref,
+        "erro_abs": abs(prop_pred - prop_ref),
+        "tp": int((pred & real).sum()),
+        "fp": int((pred & ~real).sum()),
+        "fn": int((~pred & real).sum()),
+        "tempo_ms": tempo_ms,
+    }
+
+
+def salvar_csv(linhas, caminho, colunas=COLUNAS) -> None:
+    with caminho.open("w", newline="", encoding="utf-8") as f:
+        escritor = csv.DictWriter(f, fieldnames=colunas)
+        escritor.writeheader()
+        escritor.writerows(linhas)
+
 
 def main() -> None:
     p = argparse.ArgumentParser(description="Estimativa da proporção de verduras por imagem")
@@ -35,39 +59,26 @@ def main() -> None:
 
     linhas = []
     for chave in tqdm(chaves, desc=f"Proporção ({cfg['espaco']}, {args.split})", unit="img"):
+        inicio = time.perf_counter()
         entrada, mascara = carregar_par(chave, cfg["espaco"])
-        real = np.asarray(mascara) > 127
         pred, _ = prever(modelo, entrada, cfg, device)
-        prop_ref, prop_pred = float(real.mean()), float(pred.mean())
-        linhas.append(
-            {
-                "chave": chave,
-                "prop_ref": prop_ref,
-                "prop_pred": prop_pred,
-                "erro": prop_pred - prop_ref,
-                "erro_abs": abs(prop_pred - prop_ref),
-                "tp": int((pred & real).sum()),
-                "fp": int((pred & ~real).sum()),
-                "fn": int((~pred & real).sum()),
-            }
-        )
+        tempo_ms = (time.perf_counter() - inicio) * 1000
+        real = np.asarray(mascara) > 127
+        linhas.append(linha_metricas(chave, real, pred, tempo_ms))
 
-    
     nome_pasta = f"analise_{args.split}_{info['tipo']}_ep{info['epoca_do_checkpoint']}"
     if args.limite:
         nome_pasta += f"_limite{args.limite}"
     destino = args.checkpoint.parent / nome_pasta
     destino.mkdir(exist_ok=True)
-    with (destino / "proporcoes.csv").open("w", newline="", encoding="utf-8") as f:
-        escritor = csv.DictWriter(f, fieldnames=COLUNAS)
-        escritor.writeheader()
-        escritor.writerows(linhas)
+    salvar_csv(linhas, destino / "proporcoes.csv")
 
-    
     iou, dice = iou_dice(*(sum(l[k] for l in linhas) for k in ("tp", "fp", "fn")))
     mae = float(np.mean([l["erro_abs"] for l in linhas]))
-    print(f"{len(linhas)} imagens | MAE = {100 * mae:.3f} p.p. | IoU = {iou:.4f} | Dice = {dice:.4f}")
+    tempo = float(np.mean([l["tempo_ms"] for l in linhas]))
+    print(f"{len(linhas)} imagens | MAE = {100 * mae:.3f} p.p. | IoU = {iou:.4f} | Dice = {dice:.4f} | {tempo:.1f} ms/img")
     print(f"CSV salvo em: {destino / 'proporcoes.csv'}")
+
 
 if __name__ == "__main__":
     main()
