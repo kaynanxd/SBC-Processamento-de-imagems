@@ -1,4 +1,0 @@
-Pessoa 1: implementa o script do HSV, calibra no val, gera as 2.135 máscaras do test e no artigo escreve o método na Metodologia.
-
-
-Pessoa 2: lê essas 2.135 máscaras, calcula IoU, Dice e MAE, atualiza o comparacao_metricas.png e escreve no artigo a comparação nos Resultados.
